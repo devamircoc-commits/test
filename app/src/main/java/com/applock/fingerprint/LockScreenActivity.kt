@@ -28,6 +28,18 @@ class LockScreenActivity : AppCompatActivity() {
         setupAndShowPrompt()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Update pkg if a new lock request arrives
+        intent.getStringExtra(EXTRA_PKG)?.let { lockedPkg = it }
+        intent.getStringExtra(EXTRA_METHOD)?.let {
+            authMethod = runCatching { AppLockManager.AuthMethod.valueOf(it) }
+                .getOrDefault(AppLockManager.AuthMethod.FINGERPRINT_AND_PIN)
+        }
+        populateAppInfo()
+        if (!promptShowing && !success) setupAndShowPrompt()
+    }
+
     override fun onResume() {
         super.onResume()
         if (!promptShowing && !success) setupAndShowPrompt()
@@ -57,6 +69,7 @@ class LockScreenActivity : AppCompatActivity() {
             override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) {
                 promptShowing = false; success = true
                 AppLockService.markUnlocked(lockedPkg)
+                AppLockService.cancelLockNotif(this@LockScreenActivity)
                 finish()
             }
             override fun onAuthenticationFailed() {
@@ -102,6 +115,7 @@ class LockScreenActivity : AppCompatActivity() {
 
     private fun goHome() {
         AppLockService.onDismissed()
+        AppLockService.cancelLockNotif(this)
         startActivity(Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK

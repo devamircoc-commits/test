@@ -3,7 +3,6 @@ package com.applock.fingerprint
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -54,9 +53,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadApps() {
         val pm = packageManager
-        val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
-            .filter { it.flags and ApplicationInfo.FLAG_SYSTEM == 0 && it.packageName != packageName }
-            .map { AppInfo(pm.getApplicationLabel(it).toString(), it.packageName, pm.getApplicationIcon(it)) }
+        // Show ALL apps that have a launcher icon — includes Samsung Gallery, Camera, etc.
+        val apps = pm.getInstalledPackages(PackageManager.GET_META_DATA)
+            .filter { pkgInfo ->
+                pkgInfo.packageName != packageName &&
+                pm.getLaunchIntentForPackage(pkgInfo.packageName) != null
+            }
+            .map { pkgInfo ->
+                val appInfo = pkgInfo.applicationInfo
+                AppInfo(
+                    pm.getApplicationLabel(appInfo).toString(),
+                    pkgInfo.packageName,
+                    pm.getApplicationIcon(pkgInfo.packageName)
+                )
+            }
             .sortedBy { it.name.lowercase() }
 
         adapter = AppListAdapter(apps, manager,
