@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="20dp">
+
+        <!-- App header -->
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="16dp">
+            <ImageView android:id="@+id/ivDialogIcon" android:layout_width="48dp"
+                android:layout_height="48dp" android:scaleType="centerCrop"/>
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="12dp">
+                <TextView android:id="@+id/tvDialogAppName" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:textStyle="bold" android:textSize="16sp"
+                    android:textColor="@color/text_primary" android:maxLines="1" android:ellipsize="end"/>
+                <TextView android:id="@+id/tvDialogPackage" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:textSize="11sp"
+                    android:textColor="@color/text_secondary" android:maxLines="1" android:ellipsize="end"/>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Lock toggle -->
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="16dp">
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:text="Lock this app"
+                android:textSize="16sp" android:textStyle="bold" android:textColor="@color/text_primary"/>
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/switchDialogLock" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+        </LinearLayout>
+
+        <View android:layout_width="match_parent" android:layout_height="1dp"
+            android:background="#E0E0E0" android:layout_marginBottom="16dp"/>
+
+        <!-- Options group (shown only when locked) -->
+        <LinearLayout android:id="@+id/groupLockOptions" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical">
+
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="Lock Method" android:textStyle="bold" android:textSize="15sp"
+                android:textColor="@color/text_primary"/>
+
+            <RadioGroup android:id="@+id/rgAuthMethod" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="8dp">
+                <RadioButton android:id="@+id/rbFingerprintPin"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="Fingerprint + PIN" android:textSize="15sp" android:padding="8dp"/>
+                <RadioButton android:id="@+id/rbFingerprintOnly"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="Fingerprint only" android:textSize="15sp" android:padding="8dp"/>
+                <RadioButton android:id="@+id/rbPinOnly"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="PIN / Pattern only" android:textSize="15sp" android:padding="8dp"/>
+            </RadioGroup>
+
+            <View android:layout_width="match_parent" android:layout_height="1dp"
+                android:layout_marginVertical="16dp" android:background="#E0E0E0"/>
+
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="Re-lock after" android:textStyle="bold" android:textSize="15sp"
+                android:textColor="@color/text_primary"/>
+
+            <Spinner android:id="@+id/spinnerTimeout" android:layout_width="match_parent"
+                android:layout_height="52dp" android:layout_marginTop="8dp"/>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

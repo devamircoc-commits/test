@@ -1,0 +1,3 @@
+-keep class com.applock.fingerprint.** { *; }
+-keep class androidx.biometric.** { *; }
+-dontwarn kotlin.**
