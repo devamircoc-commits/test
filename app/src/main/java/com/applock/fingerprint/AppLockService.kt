@@ -2,16 +2,22 @@ package com.applock.fingerprint
 
 import android.app.*
 import android.app.usage.UsageStatsManager
-import android.content.Context
-import android.content.Intent
+import android.content.*
+import android.graphics.PixelFormat
 import android.os.*
+import android.view.*
+import android.widget.*
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 class AppLockService : Service() {
 
     private lateinit var manager: AppLockManager
     private lateinit var nm: NotificationManager
+    private lateinit var wm: WindowManager
     private val handler = Handler(Looper.getMainLooper())
+    private var currentOverlay: View? = null
+    private var bioCancellation: CancellationSignal? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -24,7 +30,8 @@ class AppLockService : Service() {
         super.onCreate()
         manager = AppLockManager(this)
         nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        createChannels()
+        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        createChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -37,6 +44,7 @@ class AppLockService : Service() {
     override fun onDestroy() {
         isRunning = false
         handler.removeCallbacks(ticker)
+        dismissOverlay()
         super.onDestroy()
     }
 
@@ -44,7 +52,7 @@ class AppLockService : Service() {
 
     private fun checkForeground() {
         val fg = foregroundPackage() ?: return
-        if (fg == packageName) { lastLocked = null; return }
+        if (fg == packageName) return
 
         val unlocked = recentlyUnlocked[fg] ?: 0L
         val timeout = manager.getLockTimeout(fg)
@@ -54,57 +62,132 @@ class AppLockService : Service() {
             if (!lockScreenShowing && lastLocked != fg) {
                 lastLocked = fg
                 lockScreenShowing = true
-                showLockScreen(fg, manager.getAuthMethod(fg).name)
+                handler.post { showLockScreen(fg, manager.getAuthMethod(fg)) }
             }
         } else {
             if (lastLocked == fg) lastLocked = null
         }
     }
 
-    private fun showLockScreen(pkg: String, method: String) {
-        val lockIntent = Intent(this, LockScreenActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra(LockScreenActivity.EXTRA_PKG, pkg)
-            putExtra(LockScreenActivity.EXTRA_METHOD, method)
+    private fun showLockScreen(pkg: String, method: AppLockManager.AuthMethod) {
+        if (currentOverlay != null) return
+
+        // 1. Add full-screen overlay — blocks the locked app immediately
+        val view = LayoutInflater.from(this).inflate(R.layout.overlay_lock, null)
+        try {
+            val pm = packageManager
+            view.findViewById<ImageView>(R.id.ovAppIcon)?.setImageDrawable(pm.getApplicationIcon(pkg))
+            view.findViewById<TextView>(R.id.ovAppName)?.text = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))
+        } catch (_: Exception) {}
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
+            PixelFormat.TRANSLUCENT
+        )
+
+        try {
+            wm.addView(view, params)
+            currentOverlay = view
+        } catch (e: Exception) {
+            lockScreenShowing = false; lastLocked = null; return
         }
 
-        // Full-screen intent: works on Samsung even when activity-from-background is blocked
-        val pi = PendingIntent.getActivity(
-            this, pkg.hashCode(), lockIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notif = NotificationCompat.Builder(this, LOCK_CH)
-            .setSmallIcon(R.drawable.ic_lock)
-            .setContentTitle("App Locked")
-            .setContentText("Fingerprint required to open this app")
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setFullScreenIntent(pi, true)
-            .setAutoCancel(false)
-            .setOngoing(true)
-            .build()
-        nm.notify(LOCK_NOTIF_ID, notif)
+        // 2. After 150ms show the system biometric prompt on top of the overlay
+        handler.postDelayed({ showSystemBiometric(pkg, method) }, 150L)
+    }
+
+    private fun showSystemBiometric(pkg: String, method: AppLockManager.AuthMethod) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            // API < 28: fallback — dismiss overlay and go home (rare on modern devices)
+            dismissAndGoHome(); return
+        }
+
+        val cs = CancellationSignal()
+        bioCancellation = cs
+        val executor = ContextCompat.getMainExecutor(this)
+
+        try {
+            val builder = android.hardware.biometrics.BiometricPrompt.Builder(this)
+                .setTitle("App Locked")
+                .setDescription("Authenticate to open this app")
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val auth = when (method) {
+                    AppLockManager.AuthMethod.FINGERPRINT_ONLY ->
+                        android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
+                    AppLockManager.AuthMethod.PIN_ONLY ->
+                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                    else ->
+                        android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                }
+                builder.setAllowedAuthenticators(auth)
+                // Negative button only valid when DEVICE_CREDENTIAL is NOT in the set
+                if (method == AppLockManager.AuthMethod.FINGERPRINT_ONLY) {
+                    builder.setNegativeButton("Go Home", executor) { _, _ -> dismissAndGoHome() }
+                }
+            } else {
+                // API 28-29
+                @Suppress("DEPRECATION")
+                builder.setDeviceCredentialAllowed(method != AppLockManager.AuthMethod.FINGERPRINT_ONLY)
+                if (method == AppLockManager.AuthMethod.FINGERPRINT_ONLY) {
+                    builder.setNegativeButton("Go Home", executor) { _, _ -> dismissAndGoHome() }
+                }
+            }
+
+            builder.build().authenticate(cs, executor,
+                object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(r: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
+                        dismissOverlay()
+                        markUnlocked(pkg)
+                    }
+                    override fun onAuthenticationError(code: Int, msg: CharSequence) {
+                        // User cancelled / pressed back / too many attempts → go home
+                        dismissAndGoHome()
+                    }
+                    override fun onAuthenticationFailed() { /* wrong finger — auto-retries */ }
+                })
+        } catch (e: Exception) {
+            // System biometric unavailable — dismiss and go home
+            dismissAndGoHome()
+        }
+    }
+
+    private fun dismissOverlay() {
+        bioCancellation?.cancel(); bioCancellation = null
+        currentOverlay?.let {
+            try { wm.removeView(it) } catch (_: Exception) {}
+            currentOverlay = null
+        }
+    }
+
+    private fun dismissAndGoHome() {
+        dismissOverlay()
+        lockScreenShowing = false; lastLocked = null
+        startActivity(Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
     }
 
     private fun foregroundPackage(): String? {
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val t = System.currentTimeMillis()
-        // INTERVAL_BEST gives the most up-to-date data on Samsung
         return usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, t - 5_000, t)
             ?.maxByOrNull { it.lastTimeUsed }?.packageName
     }
 
-    private fun createChannels() {
+    private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
                 NotificationChannel(CH, "App Lock Service", NotificationManager.IMPORTANCE_LOW)
                     .apply { setShowBadge(false) }
-            )
-            nm.createNotificationChannel(
-                NotificationChannel(LOCK_CH, "App Lock Screen", NotificationManager.IMPORTANCE_HIGH).apply {
-                    setShowBadge(false)
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                }
             )
         }
     }
@@ -126,22 +209,12 @@ class AppLockService : Service() {
         var lastLocked: String? = null
         val recentlyUnlocked = mutableMapOf<String, Long>()
         private const val NOTIF_ID = 9001
-        private const val LOCK_NOTIF_ID = 9002
         private const val CH = "app_lock_ch"
-        private const val LOCK_CH = "app_lock_screen_ch"
 
         fun markUnlocked(pkg: String) {
             recentlyUnlocked[pkg] = System.currentTimeMillis()
-            lockScreenShowing = false
-            lastLocked = null
+            lockScreenShowing = false; lastLocked = null
         }
-        fun onDismissed() {
-            lockScreenShowing = false
-            lastLocked = null
-        }
-        fun cancelLockNotif(ctx: android.content.Context) {
-            (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                .cancel(LOCK_NOTIF_ID)
-        }
+        fun onDismissed() { lockScreenShowing = false; lastLocked = null }
     }
 }

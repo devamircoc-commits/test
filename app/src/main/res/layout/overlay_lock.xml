@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:gravity="center"
+    android:background="#F2000000" android:padding="32dp">
+
+    <ImageView android:id="@+id/ovAppIcon"
+        android:layout_width="80dp" android:layout_height="80dp"
+        android:scaleType="centerCrop" android:src="@drawable/ic_lock"/>
+
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="App Locked" android:textColor="#FFFFFF"
+        android:textSize="28sp" android:textStyle="bold" android:layout_marginTop="24dp"/>
+
+    <TextView android:id="@+id/ovAppName"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textColor="#BBBBBB" android:textSize="16sp"
+        android:layout_marginTop="8dp" android:text=""/>
+
+    <ImageView android:layout_width="64dp" android:layout_height="64dp"
+        android:src="@drawable/ic_lock" android:layout_marginTop="40dp"
+        android:alpha="0.7"/>
+
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Place your finger on the sensor" android:textColor="#E0E0E0"
+        android:textSize="15sp" android:layout_marginTop="16dp" android:gravity="center"/>
+</LinearLayout>
