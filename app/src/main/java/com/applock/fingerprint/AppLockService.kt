@@ -8,7 +8,6 @@ import android.os.*
 import android.view.*
 import android.widget.*
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 
 class AppLockService : Service() {
 
@@ -17,7 +16,6 @@ class AppLockService : Service() {
     private lateinit var wm: WindowManager
     private val handler = Handler(Looper.getMainLooper())
     private var currentOverlay: View? = null
-    private var bioCancellation: CancellationSignal? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -51,6 +49,11 @@ class AppLockService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun checkForeground() {
+        // Clean up overlay once authentication finished or was dismissed
+        if (currentOverlay != null && !lockScreenShowing) {
+            dismissOverlay()
+        }
+
         val fg = foregroundPackage() ?: return
         if (fg == packageName) return
 
@@ -62,22 +65,23 @@ class AppLockService : Service() {
             if (!lockScreenShowing && lastLocked != fg) {
                 lastLocked = fg
                 lockScreenShowing = true
-                handler.post { showLockScreen(fg, manager.getAuthMethod(fg)) }
+                handler.post { showLockScreen(fg) }
             }
         } else {
             if (lastLocked == fg) lastLocked = null
         }
     }
 
-    private fun showLockScreen(pkg: String, method: AppLockManager.AuthMethod) {
+    private fun showLockScreen(pkg: String) {
         if (currentOverlay != null) return
 
-        // 1. Add full-screen overlay — blocks the locked app immediately
+        // 1. Full-screen overlay — immediately blocks the locked app visually
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_lock, null)
         try {
             val pm = packageManager
             view.findViewById<ImageView>(R.id.ovAppIcon)?.setImageDrawable(pm.getApplicationIcon(pkg))
-            view.findViewById<TextView>(R.id.ovAppName)?.text = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))
+            view.findViewById<TextView>(R.id.ovAppName)?.text =
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))
         } catch (_: Exception) {}
 
         val params = WindowManager.LayoutParams(
@@ -98,69 +102,27 @@ class AppLockService : Service() {
             lockScreenShowing = false; lastLocked = null; return
         }
 
-        // 2. After 150ms show the system biometric prompt on top of the overlay
-        handler.postDelayed({ showSystemBiometric(pkg, method) }, 150L)
-    }
-
-    private fun showSystemBiometric(pkg: String, method: AppLockManager.AuthMethod) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            // API < 28: fallback — dismiss overlay and go home (rare on modern devices)
-            dismissAndGoHome(); return
-        }
-
-        val cs = CancellationSignal()
-        bioCancellation = cs
-        val executor = ContextCompat.getMainExecutor(this)
-
-        try {
-            val builder = android.hardware.biometrics.BiometricPrompt.Builder(this)
-                .setTitle("App Locked")
-                .setDescription("Authenticate to open this app")
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val auth = when (method) {
-                    AppLockManager.AuthMethod.FINGERPRINT_ONLY ->
-                        android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
-                    AppLockManager.AuthMethod.PIN_ONLY ->
-                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                    else ->
-                        android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        // 2. Launch LockScreenActivity for biometric auth (Activity context required)
+        //    SYSTEM_ALERT_WINDOW exempts us from Samsung's background-start restriction
+        handler.postDelayed({
+            try {
+                val intent = Intent(this, LockScreenActivity::class.java).apply {
+                    putExtra(LockScreenActivity.EXTRA_PKG, pkg)
+                    putExtra(LockScreenActivity.EXTRA_METHOD, manager.getAuthMethod(pkg).name)
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
+                    )
                 }
-                builder.setAllowedAuthenticators(auth)
-                // Negative button only valid when DEVICE_CREDENTIAL is NOT in the set
-                if (method == AppLockManager.AuthMethod.FINGERPRINT_ONLY) {
-                    builder.setNegativeButton("Go Home", executor) { _, _ -> dismissAndGoHome() }
-                }
-            } else {
-                // API 28-29
-                @Suppress("DEPRECATION")
-                builder.setDeviceCredentialAllowed(method != AppLockManager.AuthMethod.FINGERPRINT_ONLY)
-                if (method == AppLockManager.AuthMethod.FINGERPRINT_ONLY) {
-                    builder.setNegativeButton("Go Home", executor) { _, _ -> dismissAndGoHome() }
-                }
+                startActivity(intent)
+            } catch (e: Exception) {
+                dismissAndGoHome()
             }
-
-            builder.build().authenticate(cs, executor,
-                object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(r: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
-                        dismissOverlay()
-                        markUnlocked(pkg)
-                    }
-                    override fun onAuthenticationError(code: Int, msg: CharSequence) {
-                        // User cancelled / pressed back / too many attempts → go home
-                        dismissAndGoHome()
-                    }
-                    override fun onAuthenticationFailed() { /* wrong finger — auto-retries */ }
-                })
-        } catch (e: Exception) {
-            // System biometric unavailable — dismiss and go home
-            dismissAndGoHome()
-        }
+        }, 100L)
     }
 
-    private fun dismissOverlay() {
-        bioCancellation?.cancel(); bioCancellation = null
+    fun dismissOverlay() {
         currentOverlay?.let {
             try { wm.removeView(it) } catch (_: Exception) {}
             currentOverlay = null

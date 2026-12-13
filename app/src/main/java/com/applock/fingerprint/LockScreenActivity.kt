@@ -4,13 +4,11 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.ImageView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 
-// Kept as fallback — primary lock mechanism is now the WindowManager overlay in AppLockService
 class LockScreenActivity : AppCompatActivity() {
 
     private lateinit var lockedPkg: String
@@ -29,14 +27,22 @@ class LockScreenActivity : AppCompatActivity() {
         setupAndShowPrompt()
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        // singleInstance: a re-launch with a new pkg means the user switched apps
+        val newPkg = intent?.getStringExtra(EXTRA_PKG)
+        if (!success && newPkg != null && newPkg != lockedPkg) {
+            lockedPkg = newPkg
+            authMethod = runCatching {
+                AppLockManager.AuthMethod.valueOf(intent.getStringExtra(EXTRA_METHOD) ?: "")
+            }.getOrDefault(AppLockManager.AuthMethod.FINGERPRINT_AND_PIN)
+            populateAppInfo()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (!promptShowing && !success) setupAndShowPrompt()
-    }
-
-    override fun onStop() {
-        super.onStop()
-        if (!success) AppLockService.onDismissed()
     }
 
     @Deprecated("Deprecated")
@@ -61,7 +67,7 @@ class LockScreenActivity : AppCompatActivity() {
                 finish()
             }
             override fun onAuthenticationFailed() {
-                Toast.makeText(this@LockScreenActivity, "Not recognized, try again", Toast.LENGTH_SHORT).show()
+                // Wrong biometric — system auto-retries, do nothing
             }
             override fun onAuthenticationError(code: Int, msg: CharSequence) {
                 promptShowing = false
@@ -69,7 +75,10 @@ class LockScreenActivity : AppCompatActivity() {
                     BiometricPrompt.ERROR_USER_CANCELED,
                     BiometricPrompt.ERROR_NEGATIVE_BUTTON,
                     BiometricPrompt.ERROR_CANCELED -> goHome()
-                    else -> Toast.makeText(this@LockScreenActivity, msg, Toast.LENGTH_SHORT).show()
+                    else -> {
+                        // Hardware error / lockout — also go home to avoid being stuck
+                        goHome()
+                    }
                 }
             }
         })
@@ -85,7 +94,10 @@ class LockScreenActivity : AppCompatActivity() {
             .setTitle("App Locked")
             .setSubtitle("Authenticate to continue")
             .setAllowedAuthenticators(allowed)
-            .apply { if (authMethod == AppLockManager.AuthMethod.FINGERPRINT_ONLY) setNegativeButtonText("Go Home") }
+            .apply {
+                if (authMethod == AppLockManager.AuthMethod.FINGERPRINT_ONLY)
+                    setNegativeButtonText("Go Home")
+            }
             .build()
 
         prompt.authenticate(info)
