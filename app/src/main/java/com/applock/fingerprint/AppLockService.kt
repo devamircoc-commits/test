@@ -26,6 +26,7 @@ class AppLockService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         manager = AppLockManager(this)
         nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -41,6 +42,7 @@ class AppLockService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        instance = null
         handler.removeCallbacks(ticker)
         dismissOverlay()
         super.onDestroy()
@@ -49,11 +51,6 @@ class AppLockService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun checkForeground() {
-        // Clean up overlay once authentication finished or was dismissed
-        if (currentOverlay != null && !lockScreenShowing) {
-            dismissOverlay()
-        }
-
         val fg = foregroundPackage() ?: return
         if (fg == packageName) return
 
@@ -75,7 +72,7 @@ class AppLockService : Service() {
     private fun showLockScreen(pkg: String) {
         if (currentOverlay != null) return
 
-        // 1. Full-screen overlay — immediately blocks the locked app visually
+        // Immediately add a black overlay to hide the locked app while Activity starts
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_lock, null)
         try {
             val pm = packageManager
@@ -92,7 +89,7 @@ class AppLockService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
-            PixelFormat.TRANSLUCENT
+            PixelFormat.OPAQUE
         )
 
         try {
@@ -102,11 +99,10 @@ class AppLockService : Service() {
             lockScreenShowing = false; lastLocked = null; return
         }
 
-        // 2. Launch LockScreenActivity for biometric auth (Activity context required)
-        //    SYSTEM_ALERT_WINDOW exempts us from Samsung's background-start restriction
+        // Start LockScreenActivity — it will remove the overlay and show biometric prompt
         handler.postDelayed({
             try {
-                val intent = Intent(this, LockScreenActivity::class.java).apply {
+                startActivity(Intent(this, LockScreenActivity::class.java).apply {
                     putExtra(LockScreenActivity.EXTRA_PKG, pkg)
                     putExtra(LockScreenActivity.EXTRA_METHOD, manager.getAuthMethod(pkg).name)
                     addFlags(
@@ -114,10 +110,10 @@ class AppLockService : Service() {
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
                         Intent.FLAG_ACTIVITY_NO_ANIMATION
                     )
-                }
-                startActivity(intent)
+                })
             } catch (e: Exception) {
-                dismissAndGoHome()
+                dismissOverlay()
+                lockScreenShowing = false; lastLocked = null
             }
         }, 100L)
     }
@@ -127,15 +123,6 @@ class AppLockService : Service() {
             try { wm.removeView(it) } catch (_: Exception) {}
             currentOverlay = null
         }
-    }
-
-    private fun dismissAndGoHome() {
-        dismissOverlay()
-        lockScreenShowing = false; lastLocked = null
-        startActivity(Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_HOME)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
     }
 
     private fun foregroundPackage(): String? {
@@ -166,12 +153,17 @@ class AppLockService : Service() {
     }
 
     companion object {
+        var instance: AppLockService? = null
         var isRunning = false
         var lockScreenShowing = false
         var lastLocked: String? = null
         val recentlyUnlocked = mutableMapOf<String, Long>()
         private const val NOTIF_ID = 9001
         private const val CH = "app_lock_ch"
+
+        fun removeCurrentOverlay() {
+            instance?.handler?.post { instance?.dismissOverlay() }
+        }
 
         fun markUnlocked(pkg: String) {
             recentlyUnlocked[pkg] = System.currentTimeMillis()

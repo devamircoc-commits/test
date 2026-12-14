@@ -18,20 +18,26 @@ class LockScreenActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Remove overlay FIRST so the biometric dialog is not hidden behind it
+        AppLockService.removeCurrentOverlay()
+
         setContentView(R.layout.activity_lock_screen)
+
         lockedPkg = intent.getStringExtra(EXTRA_PKG) ?: run { finish(); return }
         authMethod = runCatching {
             AppLockManager.AuthMethod.valueOf(intent.getStringExtra(EXTRA_METHOD) ?: "")
         }.getOrDefault(AppLockManager.AuthMethod.FINGERPRINT_AND_PIN)
+
         populateAppInfo()
         setupAndShowPrompt()
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        // singleInstance: a re-launch with a new pkg means the user switched apps
         val newPkg = intent?.getStringExtra(EXTRA_PKG)
         if (!success && newPkg != null && newPkg != lockedPkg) {
+            AppLockService.removeCurrentOverlay()
             lockedPkg = newPkg
             authMethod = runCatching {
                 AppLockManager.AuthMethod.valueOf(intent.getStringExtra(EXTRA_METHOD) ?: "")
@@ -71,15 +77,7 @@ class LockScreenActivity : AppCompatActivity() {
             }
             override fun onAuthenticationError(code: Int, msg: CharSequence) {
                 promptShowing = false
-                when (code) {
-                    BiometricPrompt.ERROR_USER_CANCELED,
-                    BiometricPrompt.ERROR_NEGATIVE_BUTTON,
-                    BiometricPrompt.ERROR_CANCELED -> goHome()
-                    else -> {
-                        // Hardware error / lockout — also go home to avoid being stuck
-                        goHome()
-                    }
-                }
+                goHome()
             }
         })
 
